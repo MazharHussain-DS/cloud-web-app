@@ -304,18 +304,20 @@ For production, set a strong `SECRET_KEY` and mount persistent writable storage 
 
 ## GitHub Actions CI/CD to AWS EC2
 
-The GitHub Actions workflow in `.github/workflows/ci-cd.yml` runs the unit tests and builds the Docker image for pull requests to `main`. On pushes to `main`, it also publishes an image tagged with the commit SHA and `latest` to Docker Hub, deploys that exact commit image to EC2, and checks `/api/health`. Jenkins and Azure are not used in this deployment.
+The GitHub Actions workflow in `.github/workflows/ci-cd.yml` runs the unit tests and builds the Docker image for pull requests to `main`. On pushes to `main`, it also publishes an image tagged with the commit SHA and `latest` to Docker Hub, deploys that exact commit image to EC2, and checks `http://cloud-web-app.duckdns.org/api/health`. After deployment, the storefront is available at `http://cloud-web-app.duckdns.org/` and the admin panel at `http://cloud-web-app.duckdns.org/admin`. HTTPS is not configured by this setup.
 
 ### Connect to EC2 from your computer
 
-Keep `key-for-cloud-web-app.pem` in the repository root; `.gitignore` and `.dockerignore` exclude PEM files. Make sure the key has owner-only permissions and run:
+Keep the replacement private key outside the repository, such as `~/.ssh/key-for-cloud-web-app.pem`. `.gitignore` and `.dockerignore` exclude PEM files as an additional safeguard. Make sure the key has owner-only permissions and run:
 
 ```bash
-chmod 600 key-for-cloud-web-app.pem
+chmod 600 ~/.ssh/key-for-cloud-web-app.pem
 ./scripts/connect-ec2.sh
 ```
 
 The script defaults to host `16.179.119.17`, SSH user `ubuntu`, and key path `~/.ssh/key-for-cloud-web-app.pem`. Set `EC2_USER` if the instance uses a different AMI login name, or `EC2_SSH_KEY_PATH` if the key is stored elsewhere. The script uses normal SSH host-key checking; confirm the host fingerprint on first connection. You can also pass a remote command, for example `./scripts/connect-ec2.sh 'docker --version'`. Never commit the private key or paste it into source files.
+
+The public hostname points to the EC2 server and uses HTTP on port `80`. The EC2 security group must allow inbound TCP `80` for the storefront to be reachable there.
 
 ### Configure GitHub repository variables and secrets
 

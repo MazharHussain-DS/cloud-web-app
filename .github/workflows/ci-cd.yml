@@ -148,4 +148,4 @@ jobs:
         run: |
           curl --fail --silent --show-error \
             --retry 10 --retry-connrefused --retry-delay 3 \
-            "http://${{ vars.EC2_HOST }}/api/health"
+            "http://cloud-web-app.duckdns.org/api/health"
