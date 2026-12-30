@@ -255,10 +255,98 @@ gunicorn wsgi:app
 
 ## Docker
 
-Build the application image from the repository root:
+Run these commands from the repository root.
+
+1. Build the image:
 
 ```bash
-docker build -t luxe-time .
+docker build -t cloud-web-app:latest .
 ```
 
-The image uses Gunicorn on port `8000`. Configure `SECRET_KEY` for deployments, and mount persistent writable storage at `/app/instance` for the SQLite database and `/app/static/uploads` for uploaded product images.
+2. Start a container and publish port `80` on your machine to the app's port `8000`:
+
+```bash
+docker run -d --name cloud-web-app -p 80:8000 cloud-web-app:latest
+```
+
+3. Check the container logs:
+
+```bash
+docker logs cloud-web-app
+```
+
+4. Stop the container when finished:
+
+```bash
+docker stop cloud-web-app
+```
+
+5. Confirm the image is available locally:
+
+```bash
+docker images
+```
+
+6. Tag it for your Docker Hub repository:
+
+```bash
+docker tag cloud-web-app:latest mazharhussain804/cloud-web-app:latest
+```
+
+7. Sign in to Docker Hub, then push the image:
+
+```bash
+docker login
+docker push mazharhussain804/cloud-web-app:latest
+```
+
+For production, set a strong `SECRET_KEY` and mount persistent writable storage at `/app/instance` for the SQLite database and `/app/static/uploads` for uploaded product images. The basic `docker run` command above does not preserve this data if the container is removed.
+
+## GitHub Actions CI/CD to AWS EC2
+
+The GitHub Actions workflow in `.github/workflows/ci-cd.yml` runs the unit tests and builds the Docker image for pull requests to `main`. On pushes to `main`, it also publishes an image tagged with the commit SHA and `latest` to Docker Hub, deploys that exact commit image to EC2, and checks `/api/health`. Jenkins and Azure are not used in this deployment.
+
+### Connect to EC2 from your computer
+
+Keep `key-for-cloud-web-app.pem` in the repository root; `.gitignore` and `.dockerignore` exclude PEM files. Make sure the key has owner-only permissions and run:
+
+```bash
+chmod 600 key-for-cloud-web-app.pem
+./scripts/connect-ec2.sh
+```
+
+The script defaults to host `16.179.119.17`, SSH user `ubuntu`, and key path `~/.ssh/key-for-cloud-web-app.pem`. Set `EC2_USER` if the instance uses a different AMI login name, or `EC2_SSH_KEY_PATH` if the key is stored elsewhere. The script uses normal SSH host-key checking; confirm the host fingerprint on first connection. You can also pass a remote command, for example `./scripts/connect-ec2.sh 'docker --version'`. Never commit the private key or paste it into source files.
+
+### Configure GitHub repository variables and secrets
+
+In the repository, open **Settings → Secrets and variables → Actions** and add:
+
+| Name | Type | Value |
+| --- | --- | --- |
+| `DOCKERHUB_USERNAME` | Variable | `mazharhussain804` |
+| `EC2_HOST` | Variable | `16.179.119.17` |
+| `EC2_USER` | Variable | `ubuntu` (change if the AMI uses another SSH user) |
+| `EC2_KNOWN_HOSTS` | Variable | Verified SSH host-key line(s) for this EC2 host |
+| `DOCKERHUB_TOKEN` | Secret | Docker Hub access token with permission to push to `cloud-web-app` |
+| `EC2_SSH_PRIVATE_KEY` | Secret | The complete contents of `key-for-cloud-web-app.pem`; enter it directly in GitHub Settings, never commit it |
+| `APP_SECRET_KEY` | Secret | A long, random Flask session-signing key |
+| `ADMIN_DEFAULT_PASSWORD` | Secret | A strong initial admin password |
+| `ADMIN_API_KEY` | Secret (optional) | Set only if you use the admin API-key authentication option |
+
+Generate a Flask key locally with `python3 -c 'import secrets; print(secrets.token_hex(32))'`, then save its output directly as the `APP_SECRET_KEY` secret. `ADMIN_DEFAULT_PASSWORD` is applied only when the database is first initialized; changing the GitHub secret later does not change the password already stored in the persistent database.
+
+To prepare `EC2_KNOWN_HOSTS`, obtain the SSH host key for the instance and verify its fingerprint through a trusted channel before saving the known-hosts line as a repository variable. The workflow requires strict host-key checking and will fail rather than trust an unknown host.
+
+### EC2 prerequisites
+
+- Use an Ubuntu EC2 instance. One-time Docker setup:
+
+  ```bash
+  sudo apt-get update
+  sudo apt-get install -y docker.io
+  sudo systemctl enable --now docker
+  ```
+
+  The workflow runs Docker through non-interactive `sudo`.
+- Allow inbound TCP `80` for the application. Allow TCP `22` only from trusted source addresses. GitHub-hosted runner addresses change; do not expose SSH to `0.0.0.0/0`. Use an appropriately restricted runner egress range or a self-hosted runner with static egress.
+- The workflow keeps the SQLite database and uploaded images in Docker volumes named `cloud-web-app-instance` and `cloud-web-app-uploads`, so container replacement does not discard them.

@@ -1,0 +1,151 @@
+name: CI/CD - Docker Hub and AWS EC2
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test application
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+  build-and-publish:
+    name: Build Docker image
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Sign in to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build image and publish on main
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: |
+            ${{ vars.DOCKERHUB_USERNAME || 'mazharhussain804' }}/cloud-web-app:${{ github.sha }}
+            ${{ vars.DOCKERHUB_USERNAME || 'mazharhussain804' }}/cloud-web-app:latest
+
+  deploy:
+    name: Deploy to AWS EC2
+    needs: build-and-publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: cloud-web-app-production
+      cancel-in-progress: false
+    env:
+      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+      EC2_HOST: ${{ vars.EC2_HOST }}
+      EC2_USER: ${{ vars.EC2_USER }}
+      EC2_KNOWN_HOSTS: ${{ vars.EC2_KNOWN_HOSTS }}
+      EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+      APP_SECRET_KEY: ${{ secrets.APP_SECRET_KEY }}
+      ADMIN_DEFAULT_PASSWORD: ${{ secrets.ADMIN_DEFAULT_PASSWORD }}
+      ADMIN_API_KEY: ${{ secrets.ADMIN_API_KEY }}
+    steps:
+      - name: Deploy image over SSH
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          : "${DOCKERHUB_USERNAME:?Set the DOCKERHUB_USERNAME repository variable}"
+          : "${EC2_HOST:?Set the EC2_HOST repository variable}"
+          : "${EC2_USER:?Set the EC2_USER repository variable}"
+          : "${EC2_KNOWN_HOSTS:?Set the EC2_KNOWN_HOSTS repository variable}"
+          : "${EC2_SSH_PRIVATE_KEY:?Set the EC2_SSH_PRIVATE_KEY repository secret}"
+          : "${APP_SECRET_KEY:?Set the APP_SECRET_KEY repository secret}"
+          : "${ADMIN_DEFAULT_PASSWORD:?Set the ADMIN_DEFAULT_PASSWORD repository secret}"
+
+          if [[ ! "$DOCKERHUB_USERNAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "DOCKERHUB_USERNAME contains unsupported characters." >&2
+            exit 1
+          fi
+          if [[ ! "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "Unexpected image tag format." >&2
+            exit 1
+          fi
+
+          install -m 700 -d "$HOME/.ssh"
+          KEY_FILE="$RUNNER_TEMP/ec2_deploy_key"
+          APP_ENV_FILE="$RUNNER_TEMP/cloud-web-app.env"
+          REMOTE_ENV_FILE="/tmp/cloud-web-app-${GITHUB_RUN_ID}.env"
+          cleanup() {
+            rm -f "$KEY_FILE" "$APP_ENV_FILE"
+          }
+          trap cleanup EXIT
+
+          printf '%s\n' "$EC2_SSH_PRIVATE_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+          printf 'SECRET_KEY=%s\nADMIN_DEFAULT_PASSWORD=%s\nADMIN_API_KEY=%s\n' \
+            "$APP_SECRET_KEY" "$ADMIN_DEFAULT_PASSWORD" "$ADMIN_API_KEY" > "$APP_ENV_FILE"
+          chmod 600 "$APP_ENV_FILE"
+
+          scp -p -i "$KEY_FILE" \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o StrictHostKeyChecking=yes \
+            "$APP_ENV_FILE" "$EC2_USER@$EC2_HOST:$REMOTE_ENV_FILE"
+
+          ssh -i "$KEY_FILE" \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o StrictHostKeyChecking=yes \
+            "$EC2_USER@$EC2_HOST" \
+            "bash -s -- '$REMOTE_ENV_FILE' '$GITHUB_SHA' '$DOCKERHUB_USERNAME'" <<'REMOTE'
+          set -euo pipefail
+          ENV_FILE="$1"
+          IMAGE_TAG="$2"
+          DOCKERHUB_USERNAME="$3"
+          IMAGE="$DOCKERHUB_USERNAME/cloud-web-app:$IMAGE_TAG"
+          trap 'rm -f "$ENV_FILE"' EXIT
+
+          sudo docker pull "$IMAGE"
+          sudo docker volume create cloud-web-app-instance >/dev/null
+          sudo docker volume create cloud-web-app-uploads >/dev/null
+          sudo docker rm -f cloud-web-app >/dev/null 2>&1 || true
+          sudo docker run -d \
+            --restart unless-stopped \
+            --name cloud-web-app \
+            -p 80:8000 \
+            --env-file "$ENV_FILE" \
+            -v cloud-web-app-instance:/app/instance \
+            -v cloud-web-app-uploads:/app/static/uploads \
+            "$IMAGE"
+          REMOTE
+
+      - name: Verify deployment health
+        run: |
+          curl --fail --silent --show-error \
+            --retry 10 --retry-connrefused --retry-delay 3 \
+            "http://${{ vars.EC2_HOST }}/api/health"
