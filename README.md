@@ -304,7 +304,7 @@ For production, set a strong `SECRET_KEY` and mount persistent writable storage 
 
 ## GitHub Actions CI/CD to AWS EC2
 
-The GitHub Actions workflow in `.github/workflows/ci-cd.yml` runs the unit tests and builds the Docker image for pull requests to `main`. On pushes to `main`, it also publishes an image tagged with the commit SHA and `latest` to Docker Hub, deploys that exact commit image to EC2, and checks `http://cloud-web-app.duckdns.org/api/health`. After deployment, the storefront is available at `http://cloud-web-app.duckdns.org/` and the admin panel at `http://cloud-web-app.duckdns.org/admin`. HTTPS is not configured by this setup.
+The GitHub Actions workflow in `.github/workflows/ci-cd.yml` runs the unit tests and builds the Docker image for pull requests to `main`. On pushes to `main` or a manual run started on `main`, it also publishes an image tagged with the commit SHA and `latest` to Docker Hub, deploys that exact commit image to EC2, and checks `http://cloud-web-app.duckdns.org/api/health`. After deployment, the storefront is available at `http://cloud-web-app.duckdns.org/` and the admin panel at `http://cloud-web-app.duckdns.org/admin`. HTTPS is not configured by this setup.
 
 ### Connect to EC2 from your computer
 
