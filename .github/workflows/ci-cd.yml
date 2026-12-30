@@ -13,7 +13,7 @@ permissions:
 jobs:
   test:
     name: Test application
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -32,7 +32,7 @@ jobs:
   build-and-publish:
     name: Build Docker image
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -60,7 +60,7 @@ jobs:
     name: Deploy to AWS EC2
     needs: build-and-publish
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     concurrency:
       group: cloud-web-app-production
       cancel-in-progress: false
