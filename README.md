@@ -252,3 +252,13 @@ Run with Gunicorn on hosting platforms:
 ```bash
 gunicorn wsgi:app
 ```
+
+## Docker
+
+Build the application image from the repository root:
+
+```bash
+docker build -t luxe-time .
+```
+
+The image uses Gunicorn on port `8000`. Configure `SECRET_KEY` for deployments, and mount persistent writable storage at `/app/instance` for the SQLite database and `/app/static/uploads` for uploaded product images.
